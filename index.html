@@ -1,0 +1,397 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Deep Work Pro - Login</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    
+    <style>
+        body { -webkit-tap-highlight-color: transparent; overscroll-behavior-y: none; }
+        .fade-in { animation: fadeIn 0.4s ease-out; }
+        @keyframes fadeIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
+        .hold-trigger { position: relative; overflow: hidden; user-select: none; -webkit-user-select: none; }
+        .hold-progress { position: absolute; bottom: 0; left: 0; height: 100%; width: 0%; background: rgba(239, 68, 68, 0.3); transition: width 0.1s linear; pointer-events: none; }
+        .holding .hold-progress { width: 100%; transition: width 2s linear; }
+        @keyframes pulse-border { 0%, 100% { border-color: rgba(255, 255, 255, 0.4); box-shadow: 0 0 0 0 rgba(255, 255, 255, 0.2); } 50% { border-color: rgba(255, 255, 255, 0.8); box-shadow: 0 0 20px 0 rgba(255, 255, 255, 0.1); } }
+        .animate-pulse-slow { animation: pulse-border 3s infinite; }
+        .custom-checkbox input:checked + div { background-color: #10B981; border-color: #10B981; }
+        ::-webkit-scrollbar { width: 6px; }
+        ::-webkit-scrollbar-track { background: transparent; }
+        ::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 10px; }
+        ::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
+    </style>
+</head>
+<body class="bg-gray-100 text-slate-800 font-sans min-h-screen selection:bg-indigo-500 selection:text-white">
+
+    <div id="app" class="max-w-7xl mx-auto p-4 md:p-6 min-h-screen flex flex-col">
+        <div id="login-screen" class="flex flex-col items-center justify-center h-screen text-center space-y-6">
+            <div class="mb-4">
+                <i class="fa-solid fa-brain text-6xl text-indigo-600 mb-4"></i>
+                <h1 class="text-3xl font-extrabold text-slate-900">Deep Work Pro</h1>
+                <p class="text-slate-500">Tu sistema de enfoque personal.</p>
+            </div>
+            <button onclick="loginWithGoogle()" class="bg-white text-slate-700 font-bold py-3 px-6 rounded-xl shadow-lg hover:bg-slate-50 border border-slate-200 flex items-center gap-3 transition-transform active:scale-95">
+                <img src="https://www.gstatic.com/firebasejs/ui/2.0.0/images/auth/google.svg" class="w-6 h-6">
+                Iniciar sesión con Google
+            </button>
+            <p id="loading-msg" class="text-slate-400 text-sm hidden">Cargando tus datos...</p>
+        </div>
+    </div>
+
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-app.js";
+        import { getFirestore, collection, getDocs, doc, setDoc, updateDoc } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore.js";
+        import { getAuth, signInWithPopup, GoogleAuthProvider, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-auth.js";
+
+        // --- PEGA AQUÍ TU CONFIGURACIÓN ---
+        const firebaseConfig = {
+            apiKey: "AIzaSyA7LTioDzYNlSCGraY_AdzODc6LnA-guoU",
+            authDomain: "depwoorkapp.firebaseapp.com",
+            projectId: "depwoorkapp",
+            storageBucket: "depwoorkapp.firebasestorage.app",
+            messagingSenderId: "563127582202",
+            appId: "1:563127582202:web:eb5b161109cfe4dbb03843",
+            measurementId: "G-RJGV6Q2V96"
+        };
+
+        const app = initializeApp(firebaseConfig);
+        const db = getFirestore(app);
+        const auth = getAuth(app);
+        const provider = new GoogleAuthProvider();
+
+        // ----------------------------------------------------
+        // DATA SERVICE (USUARIO ESPECÍFICO)
+        // ----------------------------------------------------
+        class DataService {
+            constructor() {
+                this.db = db;
+                this.userId = null;
+            }
+
+            setUserId(uid) {
+                this.userId = uid;
+            }
+
+            // Helper para obtener la referencia a la colección del usuario actual
+            getUserCollection(collName) {
+                if (!this.userId) throw new Error("No user logged in");
+                // Estructura: users -> UID -> collection -> Doc
+                return collection(this.db, "users", this.userId, collName);
+            }
+
+            async initializeDB() {
+                // Verificar si el usuario tiene categorías creadas
+                const catsRef = this.getUserCollection("categories");
+                const catsSnapshot = await getDocs(catsRef);
+                
+                if (catsSnapshot.empty) {
+                    console.log("Usuario nuevo: Creando datos semilla...");
+                    const seedCategories = [
+                        { id: 'law', name: 'Derecho', color: 'bg-slate-800', textColor: 'text-white', icon: 'fa-scale-balanced' },
+                        { id: 'dev', name: 'Programación', color: 'bg-indigo-600', textColor: 'text-white', icon: 'fa-code' },
+                        { id: 'reading', name: 'Lectura', color: 'bg-amber-500', textColor: 'text-black', icon: 'fa-book' },
+                        { id: 'business', name: 'Negocio', color: 'bg-emerald-600', textColor: 'text-white', icon: 'fa-briefcase' }
+                    ];
+                    
+                    // Configuración por defecto
+                    await setDoc(doc(this.db, "users", this.userId, "settings", "global"), { dailyGoalMinutes: 240 });
+                    
+                    for (const cat of seedCategories) {
+                        await setDoc(doc(this.db, "users", this.userId, "categories", cat.id), cat);
+                    }
+                    return await this.getData();
+                }
+            }
+
+            async getData() {
+                // 1. Settings
+                let settings = { dailyGoalMinutes: 240 };
+                try {
+                    const settingsSnap = await getDocs(this.getUserCollection("settings"));
+                    if(!settingsSnap.empty) {
+                         const globalSet = settingsSnap.docs.find(d => d.id === 'global');
+                         if(globalSet) settings = globalSet.data();
+                    }
+                } catch(e) { console.log("No settings yet", e); }
+
+                // 2. Categories
+                const catsSnap = await getDocs(this.getUserCollection("categories"));
+                const categories = catsSnap.docs.map(d => ({id: d.id, ...d.data()}));
+
+                // 3. Tasks
+                const tasksSnap = await getDocs(this.getUserCollection("tasks"));
+                const tasks = tasksSnap.docs.map(d => ({id: d.id, ...d.data()}));
+
+                // 4. Sessions
+                const sessionsSnap = await getDocs(this.getUserCollection("sessions"));
+                const sessions = sessionsSnap.docs.map(d => ({id: d.id, ...d.data()}));
+
+                return { settings, categories, tasks, sessions };
+            }
+
+            async addTask(task) {
+                await setDoc(doc(this.db, "users", this.userId, "tasks", task.id), task);
+            }
+
+            async toggleTask(taskId, currentStatus) {
+                const taskRef = doc(this.db, "users", this.userId, "tasks", taskId);
+                await updateDoc(taskRef, { completed: !currentStatus });
+            }
+
+            async updateCategory(id, name) {
+                const catRef = doc(this.db, "users", this.userId, "categories", id);
+                await updateDoc(catRef, { name: name });
+            }
+
+            async saveSession(session) {
+                await setDoc(doc(this.db, "users", this.userId, "sessions", session.id), session);
+            }
+        }
+
+        // ----------------------------------------------------
+        // LOGICA UI / APP
+        // ----------------------------------------------------
+        const store = {
+            data: null, view: 'dashboard', activeCategoryId: null, editingCategoryId: null, pinnedTaskId: null, wakeLock: null,
+            timer: { seconds: 0, intervalId: null, active: false }, ui: { audioPlaying: false },
+            user: null
+        };
+        const api = new DataService();
+        
+        // Audio Engine (Mismo de siempre)
+        class SoundEngine {
+            constructor() { this.ctx = null; this.whiteNoiseNode = null; this.gainNode = null; this.isPlaying = false; }
+            init() { if (!this.ctx) { const AudioContext = window.AudioContext || window.webkitAudioContext; this.ctx = new AudioContext(); } }
+            toggleWhiteNoise() {
+                this.init(); if (this.ctx.state === 'suspended') this.ctx.resume();
+                if (this.isPlaying) this.stop(); else this.play();
+                return this.isPlaying;
+            }
+            play() {
+                if (this.isPlaying) return;
+                try {
+                    const bufferSize = this.ctx.sampleRate * 2; const buffer = this.ctx.createBuffer(1, bufferSize, this.ctx.sampleRate);
+                    const data = buffer.getChannelData(0); for (let i = 0; i < bufferSize; i++) data[i] = Math.random() * 2 - 1;
+                    this.whiteNoiseNode = this.ctx.createBufferSource(); this.whiteNoiseNode.buffer = buffer; this.whiteNoiseNode.loop = true;
+                    const filter = this.ctx.createBiquadFilter(); filter.type = 'lowpass'; filter.frequency.value = 800;
+                    this.gainNode = this.ctx.createGain(); this.gainNode.gain.value = 0.08;
+                    this.whiteNoiseNode.connect(filter); filter.connect(this.gainNode); this.gainNode.connect(this.ctx.destination);
+                    this.whiteNoiseNode.start(); this.isPlaying = true;
+                } catch (e) { console.error("Error audio:", e); }
+            }
+            stop() {
+                if (!this.isPlaying) return;
+                try { this.whiteNoiseNode.stop(); this.whiteNoiseNode.disconnect(); this.gainNode.disconnect(); this.isPlaying = false; } catch (e) { console.error(e); }
+            }
+        }
+        const soundEngine = new SoundEngine();
+
+        // --- AUTH CONTROLLERS ---
+        window.loginWithGoogle = function() {
+            document.getElementById('loading-msg').classList.remove('hidden');
+            signInWithPopup(auth, provider).catch((error) => {
+                console.error(error);
+                alert("Error al iniciar sesión: " + error.message);
+                document.getElementById('loading-msg').classList.add('hidden');
+            });
+        }
+
+        window.logout = function() {
+            signOut(auth).then(() => {
+                location.reload();
+            });
+        }
+
+        // --- APP LOGIC ---
+        onAuthStateChanged(auth, async (user) => {
+            if (user) {
+                // Usuario logueado
+                store.user = user;
+                api.setUserId(user.uid);
+                await api.initializeDB();
+                store.data = await api.getData();
+                render();
+            } else {
+                // Usuario no logueado: Mostrar pantalla de login (que ya está por defecto en el HTML)
+                const app = document.getElementById('app');
+                // No hacemos nada, el HTML estático ya muestra el botón de login
+            }
+        });
+
+        // --- FUNCIONES ORIGINALES (EXACTAMENTE IGUALES, SOLO RENDER CAMBIA PARA INCLUIR LOGOUT) ---
+        
+        function getDailyProgress() {
+            if (!store.data) return { percent: 0, current: 0, target: 0, todaySessions: [] };
+            const todayStart = new Date(); todayStart.setHours(0,0,0,0);
+            const todaySessions = store.data.sessions.filter(s => s.timestamp >= todayStart.getTime());
+            const totalSeconds = todaySessions.reduce((acc, s) => acc + s.durationSeconds, 0);
+            const totalMinutes = Math.floor(totalSeconds / 60);
+            const targetMinutes = store.data.settings.dailyGoalMinutes;
+            let percent = (totalMinutes / targetMinutes) * 100; if (percent > 100) percent = 100;
+            return { percent: Math.round(percent), currentMinutes: totalMinutes, targetMinutes: targetMinutes, todaySessions };
+        }
+
+        function getStreak() {
+            if (!store.data || store.data.sessions.length === 0) return 0;
+            const sessionDates = store.data.sessions.map(s => { const d = new Date(s.timestamp); d.setHours(0,0,0,0); return d.getTime(); }).sort((a,b) => b - a);
+            const uniqueDates = [...new Set(sessionDates)]; if(uniqueDates.length === 0) return 0;
+            let streak = 0; const today = new Date(); today.setHours(0,0,0,0);
+            const todayTime = today.getTime(); const yesterday = new Date(today); yesterday.setDate(yesterday.getDate() - 1);
+            const yesterdayTime = yesterday.getTime();
+            if (uniqueDates[0] === todayTime || uniqueDates[0] === yesterdayTime) {
+                streak = 1; let currentDateCheck = uniqueDates[0];
+                for (let i = 1; i < uniqueDates.length; i++) {
+                    const prevDate = new Date(currentDateCheck); prevDate.setDate(prevDate.getDate() - 1);
+                    if (uniqueDates[i] === prevDate.getTime()) { streak++; currentDateCheck = uniqueDates[i]; } else { break; }
+                }
+            }
+            return streak;
+        }
+
+        window.requestWakeLock = async function() { if ('wakeLock' in navigator) { try { store.wakeLock = await navigator.wakeLock.request('screen'); } catch (err) { console.warn(err); } } }
+        window.releaseWakeLock = function() { if (store.wakeLock) { store.wakeLock.release().then(() => { store.wakeLock = null; }); } }
+        window.startFocus = function(categoryId) {
+            store.activeCategoryId = categoryId; store.view = 'focus'; store.timer.seconds = 0; store.pinnedTaskId = null;
+            window.requestWakeLock(); store.timer.intervalId = setInterval(() => { store.timer.seconds++; updateTimerDOM(); }, 1000); render();
+        }
+        window.endFocus = async function() {
+            if (store.timer.seconds > 60) {
+                const session = { id: crypto.randomUUID(), categoryId: store.activeCategoryId, durationSeconds: store.timer.seconds, timestamp: Date.now() };
+                store.data.sessions.push(session); await api.saveSession(session);
+            }
+            clearInterval(store.timer.intervalId); window.releaseWakeLock(); if (store.ui.audioPlaying) { soundEngine.stop(); store.ui.audioPlaying = false; }
+            store.view = 'dashboard'; store.activeCategoryId = null; render(); store.data = await api.getData(); render(); 
+        }
+        window.addTask = async function(e, categoryId) {
+            e.preventDefault(); const inputId = store.view === 'focus' ? `input-focus` : `input-${categoryId}`;
+            const input = document.getElementById(inputId); const text = input.value.trim(); if (!text) return;
+            const newTask = { id: crypto.randomUUID(), categoryId, text, completed: false, createdAt: Date.now() };
+            store.data.tasks.push(newTask); if (store.view === 'focus' && !store.pinnedTaskId) store.pinnedTaskId = newTask.id;
+            render(); input.value = ''; if (store.view === 'focus') setTimeout(() => document.getElementById('input-focus')?.focus(), 50); await api.addTask(newTask);
+        }
+        window.toggleTask = async function(id) { const task = store.data.tasks.find(t => t.id === id); if (task) { task.completed = !task.completed; render(); await api.toggleTask(id, !task.completed); } }
+        window.pinTask = function(id) { store.pinnedTaskId = store.pinnedTaskId === id ? null : id; render(); }
+        window.toggleAudio = function() {
+            store.ui.audioPlaying = soundEngine.toggleWhiteNoise(); const btn = document.getElementById('audio-btn'); if(!btn) return;
+            const icon = btn.querySelector('i'); const text = btn.querySelector('span');
+            if (store.ui.audioPlaying) { icon.className = 'fa-solid fa-volume-high'; text.innerText = 'Detener'; btn.classList.add('bg-white/30'); btn.classList.remove('bg-white/10'); } 
+            else { icon.className = 'fa-solid fa-headphones'; text.innerText = 'Ruido'; btn.classList.remove('bg-white/30'); btn.classList.add('bg-white/10'); }
+        }
+        window.startEditing = function(id) { store.editingCategoryId = id; render(); setTimeout(() => document.getElementById(`edit-${id}`)?.focus(), 50); }
+        window.saveCategory = async function(e, id) {
+            e.preventDefault(); const val = document.getElementById(`edit-${id}`).value.trim();
+            if (val) { const cat = store.data.categories.find(c => c.id === id); cat.name = val; store.editingCategoryId = null; render(); await api.updateCategory(id, val); }
+        }
+        function formatTime(totalSeconds) { const h = Math.floor(totalSeconds / 3600); const m = Math.floor((totalSeconds % 3600) / 60); const s = totalSeconds % 60; return h > 0 ? `${h}:${m.toString().padStart(2,'0')}:${s.toString().padStart(2,'0')}` : `${m.toString().padStart(2,'0')}:${s.toString().padStart(2,'0')}`; }
+        function updateTimerDOM() { const el = document.getElementById('timer-display'); if (el) el.innerText = formatTime(store.timer.seconds); }
+        
+        function render() {
+            const app = document.getElementById('app');
+            if (!store.user) return; // Si no hay usuario, el HTML estático manda
+            if (store.view === 'dashboard') app.innerHTML = renderDashboard();
+            else { app.innerHTML = renderFocus(); setupHardcoreButton(); }
+        }
+
+        function renderDashboard() {
+            const stats = getDailyProgress(); const streak = getStreak();
+            return `
+                <header class="mb-6 fade-in">
+                    <div class="flex justify-between items-end mb-4">
+                        <div>
+                            <h1 class="text-3xl font-extrabold text-slate-900 tracking-tight">Deep Work Pro</h1>
+                            <div class="text-slate-500 text-xs flex items-center gap-2">
+                                <span>${store.user.email}</span>
+                                <button onclick="logout()" class="text-red-500 hover:underline font-bold">(Salir)</button>
+                            </div>
+                        </div>
+                        <div class="text-right">
+                             <div class="flex items-center justify-end gap-2 text-orange-500 font-bold bg-orange-50 px-3 py-1 rounded-full border border-orange-100">
+                                <i class="fa-solid fa-fire"></i><span>${streak}</span>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="bg-white rounded-xl p-5 shadow-sm border border-slate-200">
+                        <div class="flex justify-between text-sm mb-2 font-medium text-slate-600">
+                            <span>Objetivo (${Math.floor(stats.targetMinutes / 60)}h)</span>
+                            <span class="font-bold text-slate-800">${Math.floor(stats.currentMinutes / 60)}h ${stats.currentMinutes % 60}m</span>
+                        </div>
+                        <div class="w-full bg-slate-100 rounded-full h-4 overflow-hidden shadow-inner">
+                            <div class="bg-gradient-to-r from-indigo-500 to-purple-600 h-4 rounded-full transition-all duration-700 ease-out shadow-lg" style="width: ${stats.percent}%"></div>
+                        </div>
+                    </div>
+                </header>
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-4 lg:gap-6 flex-1 fade-in pb-10">
+                    ${store.data.categories.map(cat => renderCard(cat)).join('')}
+                </div>
+                <div class="mt-auto border-t border-slate-200 pt-6 fade-in text-slate-500 text-sm pb-6">
+                    <h3 class="font-bold mb-3 uppercase tracking-wider text-xs text-slate-400">Hoy</h3>
+                    <div class="flex flex-wrap gap-2">
+                        ${stats.todaySessions.length === 0 ? '<span class="italic opacity-50 text-xs">Sin actividad.</span>' : ''}
+                        ${stats.todaySessions.map(s => {
+                            const cat = store.data.categories.find(c => c.id === s.categoryId);
+                            return `<span class="bg-white border border-slate-200 px-2 py-1 rounded text-xs shadow-sm flex items-center gap-1.5"><div class="w-1.5 h-1.5 rounded-full ${cat?.color.replace('bg-', 'text-')} bg-current"></div>${Math.floor(s.durationSeconds / 60)}m</span>`;
+                        }).join('')}
+                    </div>
+                </div>
+            `;
+        }
+        
+        function renderCard(cat) {
+            const pending = store.data.tasks.filter(t => t.categoryId === cat.id && !t.completed).length;
+            const isEditing = store.editingCategoryId === cat.id;
+            let header = isEditing ? 
+                `<form onsubmit="saveCategory(event, '${cat.id}')" class="flex-1 flex gap-2"><input id="edit-${cat.id}" value="${cat.name}" class="bg-white/20 border-b border-white text-inherit font-bold w-full focus:outline-none px-1 rounded"><button type="submit" class="hover:bg-white/20 p-1 rounded"><i class="fa-solid fa-check"></i></button></form>` :
+                `<div class="flex items-center gap-3 w-full group/title cursor-pointer" onclick="startEditing('${cat.id}')"><div class="p-2 bg-white/10 rounded-lg"><i class="fa-solid ${cat.icon} text-xl"></i></div><h2 class="text-xl font-bold truncate tracking-tight">${cat.name}</h2><i class="fa-solid fa-pencil text-xs opacity-0 group-hover/title:opacity-50 transition-opacity ml-auto"></i></div>`;
+
+            return `
+                <div class="${cat.color} ${cat.textColor} rounded-2xl p-5 shadow-lg relative overflow-hidden flex flex-col group transition-all hover:shadow-2xl hover:-translate-y-1 ring-1 ring-black/5">
+                    <div class="flex justify-between items-start mb-4">${header} ${!isEditing ? `<span class="bg-white/20 px-2 py-1 rounded text-xs font-bold whitespace-nowrap ml-2 backdrop-blur-md border border-white/10 shadow-sm">${pending}</span>` : ''}</div>
+                    <div class="flex-1 mb-5 space-y-2.5 min-h-[60px]">
+                        ${store.data.tasks.filter(t => t.categoryId === cat.id && !t.completed).slice(0,3).map(t => `<div class="flex items-center gap-2.5 text-sm opacity-90"><div class="w-1.5 h-1.5 rounded-full bg-current opacity-60 flex-shrink-0"></div><span class="truncate font-medium">${t.text}</span></div>`).join('')}
+                        ${pending === 0 ? '<div class="text-xs opacity-50 italic mt-2">Bandeja limpia</div>' : ''}
+                    </div>
+                    <form onsubmit="addTask(event, '${cat.id}')" class="mb-3"><input id="input-${cat.id}" type="text" placeholder="+ Añadir tarea" class="w-full bg-white/10 border border-white/20 rounded-lg px-3 py-2 text-sm placeholder-current/50 focus:outline-none focus:bg-white/20 transition-all focus:border-white/40"></form>
+                    <button onclick="startFocus('${cat.id}')" class="w-full bg-white text-slate-900 font-bold py-3.5 rounded-xl shadow-lg hover:bg-slate-50 active:scale-95 transition-all flex items-center justify-center gap-2 tracking-wide"><i class="fa-solid fa-play text-indigo-600"></i> INICIAR FOCO</button>
+                </div>
+            `;
+        }
+
+        function renderFocus() {
+            const cat = store.data.categories.find(c => c.id === store.activeCategoryId);
+            const tasks = store.data.tasks.filter(t => t.categoryId === cat.id);
+            const pinnedTask = store.pinnedTaskId ? tasks.find(t => t.id === store.pinnedTaskId) : null;
+            const otherTasks = tasks.filter(t => t.id !== store.pinnedTaskId);
+            const pending = otherTasks.filter(t => !t.completed); const done = otherTasks.filter(t => t.completed);
+
+            return `
+                <div class="fixed inset-0 z-50 ${cat.color} ${cat.textColor} overflow-hidden flex flex-col fade-in">
+                    <div class="px-4 py-3 flex justify-between items-center bg-black/10 backdrop-blur-md border-b border-white/5 safe-area-top">
+                        <div class="flex items-center gap-2 font-bold opacity-90"><i class="fa-solid ${cat.icon}"></i> ${cat.name}</div>
+                        <button id="audio-btn" onclick="toggleAudio()" class="px-3 py-1.5 rounded-full bg-white/10 hover:bg-white/20 text-xs font-bold transition-all flex items-center gap-2 border border-white/10 active:scale-95"><i class="fa-solid ${store.ui.audioPlaying ? 'fa-volume-high' : 'fa-headphones'}"></i><span>${store.ui.audioPlaying ? 'Detener' : 'Ruido'}</span></button>
+                    </div>
+                    <div class="flex-1 overflow-y-auto p-4 flex flex-col max-w-2xl mx-auto w-full no-scrollbar">
+                        <div class="my-8 md:my-12 text-center"><div id="timer-display" class="text-[5rem] md:text-9xl font-mono font-bold tracking-tighter leading-none select-none drop-shadow-lg">0:00</div><div class="text-xs md:text-sm opacity-60 mt-1 font-medium tracking-[0.2em] uppercase">Tiempo Profundo</div></div>
+                        ${pinnedTask ? `<div class="mb-8 p-6 bg-white/10 border border-white/30 rounded-2xl shadow-2xl animate-pulse-slow backdrop-blur-sm relative"><div class="text-[10px] uppercase tracking-widest opacity-80 mb-3 font-bold flex justify-between items-center text-yellow-100"><span>Objetivo Principal</span><button onclick="pinTask('${pinnedTask.id}')"><i class="fa-solid fa-thumbtack fa-rotate-45"></i></button></div><div class="flex items-start gap-4"><label class="custom-checkbox relative flex items-center cursor-pointer mt-1"><input type="checkbox" class="sr-only" onchange="toggleTask('${pinnedTask.id}')" ${pinnedTask.completed ? 'checked' : ''}><div class="w-8 h-8 border-2 border-white rounded-lg flex items-center justify-center bg-white/5 hover:bg-white/20 transition-colors shadow-inner"><i class="fa-solid fa-check text-white hidden"></i></div></label><span class="text-2xl md:text-3xl font-bold leading-tight drop-shadow-md ${pinnedTask.completed ? 'line-through opacity-50' : ''}">${pinnedTask.text}</span></div></div>` : ''}
+                        <form onsubmit="addTask(event, '${cat.id}')" class="mb-6 group"><div class="relative"><input id="input-focus" type="text" placeholder="¿Qué surge ahora?" class="w-full bg-transparent border-b-2 border-white/20 py-3 text-xl placeholder-current/30 focus:outline-none focus:border-white transition-all pl-8"><i class="fa-solid fa-plus absolute left-0 top-1/2 -translate-y-1/2 opacity-30 group-focus-within:opacity-100 transition-opacity"></i></div></form>
+                        <div class="space-y-3 pb-24">
+                            ${pending.map(t => renderTaskRow(t, true)).join('')}
+                            ${done.length > 0 ? `<div class="flex items-center gap-4 my-6 opacity-40"><div class="h-px bg-white flex-1"></div><span class="text-xs uppercase tracking-widest">Completado</span><div class="h-px bg-white flex-1"></div></div>` : ''}
+                            ${done.map(t => renderTaskRow(t, false)).join('')}
+                        </div>
+                    </div>
+                    <div class="p-6 bg-gradient-to-t from-black/40 to-transparent backdrop-blur-xs flex justify-center safe-area-bottom fixed bottom-0 w-full left-0 z-50"><button id="hardcore-btn" class="hold-trigger relative overflow-hidden bg-white text-slate-900 px-10 py-4 rounded-full font-bold text-lg shadow-2xl active:scale-95 transition-transform select-none ring-4 ring-white/10"><span class="relative z-10 pointer-events-none flex items-center gap-2"><i class="fa-solid fa-door-open"></i> SALIR</span><div class="hold-progress bg-red-500/80"></div></button></div>
+                </div>`;
+        }
+        function renderTaskRow(t, isPending) { return `<div class="flex items-center gap-4 group opacity-80 hover:opacity-100 transition-opacity p-2 rounded-lg hover:bg-white/5"><label class="custom-checkbox relative flex items-center cursor-pointer"><input type="checkbox" class="sr-only" onchange="toggleTask('${t.id}')" ${!isPending ? 'checked' : ''}><div class="w-6 h-6 border-2 border-white/30 rounded flex items-center justify-center transition-colors"><i class="fa-solid fa-check text-white text-xs hidden"></i></div></label><span class="flex-1 text-lg font-medium ${!isPending ? 'line-through opacity-60 decoration-2' : ''}">${t.text}</span>${isPending ? `<button onclick="pinTask('${t.id}')" class="opacity-0 group-hover:opacity-100 p-2 hover:text-yellow-300 transition-all transform hover:scale-110 active:scale-90"><i class="fa-solid fa-thumbtack"></i></button>` : ''}</div>`; }
+        function setupHardcoreButton() {
+            const btn = document.getElementById('hardcore-btn'); if (!btn) return; let holdTimer; const DURATION = 2000;
+            const startHold = (e) => { if(e.type === 'touchstart') e.preventDefault(); btn.classList.add('holding'); holdTimer = setTimeout(() => { endFocus(); }, DURATION); };
+            const cancelHold = () => { btn.classList.remove('holding'); clearTimeout(holdTimer); };
+            btn.addEventListener('mousedown', startHold); btn.addEventListener('mouseup', cancelHold); btn.addEventListener('mouseleave', cancelHold);
+            btn.addEventListener('touchstart', startHold, {passive: false}); btn.addEventListener('touchend', cancelHold); btn.addEventListener('touchcancel', cancelHold);
+        }
+    </script>
+</body>
+</html>
